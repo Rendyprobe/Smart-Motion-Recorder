@@ -11,8 +11,8 @@ android {
         applicationId 'com.smartmotionrecorder'
         minSdk 24
         targetSdk 34
-        versionCode 3
-        versionName '1.1.1'
+        versionCode 4
+        versionName '1.1.2'
     }
 
     def keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -37,16 +37,12 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            manifestPlaceholders = [admobAppId: "ca-app-pub-1053766309291403~6906519153"]
-            buildConfigField "String", "ADMOB_REWARDED_AD_UNIT", "\"ca-app-pub-1053766309291403/5817632918\""
             if (signingConfigs.findByName("release") != null) {
                 signingConfig signingConfigs.release
             }
         }
         debug {
             debuggable true
-            manifestPlaceholders = [admobAppId: "ca-app-pub-3940256099942544~3347511713"]
-            buildConfigField "String", "ADMOB_REWARDED_AD_UNIT", "\"ca-app-pub-3940256099942544/5224354917\""
         }
     }
 
@@ -110,7 +106,7 @@ dependencies {
     implementation 'androidx.work:work-runtime-ktx:2.9.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.google.android.gms:play-services-auth:20.7.0'
-    implementation 'com.google.android.gms:play-services-ads:22.6.0'
+    implementation 'com.startapp:inapp-sdk:5.2.6'
     implementation 'androidx.concurrent:concurrent-futures:1.1.0'
     implementation 'com.google.guava:guava:31.1-android'
 

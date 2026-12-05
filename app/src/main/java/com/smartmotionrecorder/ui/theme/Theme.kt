@@ -3,30 +3,40 @@ package com.smartmotionrecorder.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 
-private val NeonPurple = Color(0xFF7C4DFF)
-private val NeonBlue = Color(0xFF00E5FF)
-private val NeonPink = Color(0xFFFF2D92)
-private val DeepBackground = Color(0xFF0D111C)
-private val SurfaceGlass = Color(0x33FFFFFF)
-
-private val ColorScheme = darkColorScheme(
-    primary = NeonPurple,
-    onPrimary = Color.White,
-    secondary = NeonBlue,
-    onSecondary = Color.Black,
-    background = DeepBackground,
-    surface = SurfaceGlass,
-    onSurface = Color.White,
-    error = NeonPink
+private val ObsidianColorScheme = darkColorScheme(
+    primary = AppColors.CyanPrimary,
+    onPrimary = AppColors.OnCyanPrimary,
+    primaryContainer = AppColors.CyanContainer,
+    onPrimaryContainer = AppColors.OnCyanContainer,
+    secondary = AppColors.IndigoSecondary,
+    onSecondary = AppColors.OnIndigoSecondary,
+    secondaryContainer = AppColors.IndigoContainer,
+    onSecondaryContainer = AppColors.OnIndigoContainer,
+    tertiary = AppColors.WarningAmber,
+    onTertiary = AppColors.OnWarningAmber,
+    tertiaryContainer = AppColors.WarningAmberContainer,
+    onTertiaryContainer = AppColors.WarningAmber,
+    background = AppColors.ObsidianBg,
+    onBackground = AppColors.TextPrimary,
+    surface = AppColors.SurfaceCard,
+    onSurface = AppColors.TextPrimary,
+    surfaceVariant = AppColors.SurfaceCardElevated,
+    onSurfaceVariant = AppColors.TextSecondary,
+    outline = AppColors.SurfaceBorder,
+    outlineVariant = AppColors.SurfaceBorderSubtle,
+    error = AppColors.StatusRecording,
+    onError = AppColors.OnStatusRecording,
+    errorContainer = AppColors.StatusRecordingContainer,
+    onErrorContainer = AppColors.TextPrimary
 )
 
 @Composable
 fun MotionRecorderTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = ColorScheme,
-        typography = MaterialTheme.typography,
+        colorScheme = ObsidianColorScheme,
+        typography = AppTypography,
+        shapes = AppShapes,
         content = content
     )
 }

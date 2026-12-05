@@ -10,6 +10,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
@@ -604,6 +609,8 @@ class MainActivity : ComponentActivity() {
                     scheduleStartMinutes = settings.scheduleStartMinutes,
                     scheduleEndMinutes = settings.scheduleEndMinutes,
                     motionRatio = motionAvg,
+                    motionThreshold = settings.motionRatioThreshold,
+                    useBackCamera = useBackCamera,
                     lastFile = lastFile,
                     errorMessage = lastError,
                     logs = logs,
@@ -659,7 +666,11 @@ class MainActivity : ComponentActivity() {
                             rewardedAdManager.loadAd()
                         }
                     )
-                    if (showSettings) {
+                    AnimatedVisibility(
+                        visible = showSettings,
+                        enter = slideInHorizontally(initialOffsetX = { it / 4 }) + fadeIn(),
+                        exit = slideOutHorizontally(targetOffsetX = { it / 4 }) + fadeOut()
+                    ) {
                         SettingsScreen(
                             settings = settings,
                             onSettingsChange = { applySettings(it) },

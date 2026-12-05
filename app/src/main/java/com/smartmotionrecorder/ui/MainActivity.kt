@@ -111,18 +111,20 @@ class MainActivity : ComponentActivity() {
                 ) { /* no-op placeholder, not used for SAF */ }
                 var adReady by remember { mutableStateOf(false) }
                 var adLoading by remember { mutableStateOf(false) }
+                var adError by remember { mutableStateOf<String?>(null) }
                 val rewardedAdManager = remember {
                     RewardedAdManager(context, object : RewardedAdManager.Listener {
                         override fun onRewardEarned(amount: Int) {
                             coinViewModel.onWatchAdReward()
                             adReady = false
                             adLoading = false
+                            adError = null
                         }
 
                         override fun onAdFailed(message: String) {
                             adReady = false
                             adLoading = false
-                            lastError = message
+                            adError = message
                         }
 
                         override fun onAdClosed() {
@@ -133,6 +135,7 @@ class MainActivity : ComponentActivity() {
                         override fun onAdLoaded() {
                             adReady = true
                             adLoading = false
+                            adError = null
                         }
                     })
                 }
@@ -602,6 +605,7 @@ class MainActivity : ComponentActivity() {
                     coins = coins,
                     adReady = adReady,
                     adLoading = adLoading,
+                    adError = adError,
                     torchEnabled = torchEnabled,
                     torchAvailable = torchAvailable,
                     torchUiEnabled = settings.torchUiEnabled,

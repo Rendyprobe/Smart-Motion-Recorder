@@ -2,14 +2,14 @@ package com.smartmotionrecorder.ads
 
 import android.app.Activity
 import android.content.Context
-import android.widget.Toast
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
-import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.rewarded.RewardItem
 import com.google.android.gms.ads.rewarded.RewardedAd
+import com.smartmotionrecorder.BuildConfig
 
 class RewardedAdManager(private val context: Context, private val listener: Listener) {
     interface Listener {
@@ -35,13 +35,13 @@ class RewardedAdManager(private val context: Context, private val listener: List
         val adRequest = AdRequest.Builder().build()
         RewardedAd.load(
             context,
-            TEST_AD_UNIT,
+            BuildConfig.ADMOB_REWARDED_AD_UNIT,
             adRequest,
             object : com.google.android.gms.ads.rewarded.RewardedAdLoadCallback() {
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     rewardedAd = null
                     isLoading = false
-                    listener.onAdFailed("Iklan gagal dimuat: ${error.message}")
+                    listener.onAdFailed(formatAdError(error.message))
                 }
 
                 override fun onAdLoaded(ad: RewardedAd) {
@@ -78,7 +78,12 @@ class RewardedAdManager(private val context: Context, private val listener: List
         }
     }
 
-    companion object {
-        const val TEST_AD_UNIT = "ca-app-pub-1053766309291403/5817632918"
+    private fun formatAdError(rawMessage: String): String {
+        val cleaned = rawMessage.replace(Regex("<https?://[^>]+>"), "").trim()
+        return if (cleaned.contains("Publisher data not found", ignoreCase = true)) {
+            "Iklan belum aktif di AdMob (pastikan verifikasi akun & status aplikasi di dashboard AdMob sudah siap)."
+        } else {
+            "Iklan belum tersedia: $cleaned"
+        }
     }
 }

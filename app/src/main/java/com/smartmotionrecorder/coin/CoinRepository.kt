@@ -9,9 +9,22 @@ import kotlinx.coroutines.flow.asStateFlow
 class CoinRepository private constructor(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-    private val _coins = MutableStateFlow(prefs.getInt(KEY_COINS, 0))
+    private val _coins = MutableStateFlow(loadInitialCoins())
     val coins: StateFlow<Int> = _coins.asStateFlow()
     private val lock = Any()
+
+    private fun loadInitialCoins(): Int {
+        val current = prefs.getInt(KEY_COINS, 0)
+        if (!prefs.getBoolean(KEY_STARTER_GRANTED, false)) {
+            val updated = maxOf(current, STARTER_COINS)
+            prefs.edit()
+                .putInt(KEY_COINS, updated)
+                .putBoolean(KEY_STARTER_GRANTED, true)
+                .commit()
+            return updated
+        }
+        return current
+    }
 
     fun getCoins(): Int = _coins.value
 
@@ -45,6 +58,8 @@ class CoinRepository private constructor(context: Context) {
     companion object {
         private const val PREF_NAME = "coin_prefs"
         private const val KEY_COINS = "coins"
+        private const val KEY_STARTER_GRANTED = "starter_granted"
+        private const val STARTER_COINS = 5
 
         @Volatile
         private var INSTANCE: CoinRepository? = null

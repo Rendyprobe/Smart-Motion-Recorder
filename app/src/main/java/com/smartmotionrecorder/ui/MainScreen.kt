@@ -84,6 +84,7 @@ fun MainScreen(
     coins: Int,
     adReady: Boolean,
     adLoading: Boolean,
+    adError: String? = null,
     torchEnabled: Boolean,
     torchAvailable: Boolean,
     torchUiEnabled: Boolean,
@@ -180,8 +181,7 @@ fun MainScreen(
                     onStartMonitoring = onStartMonitoring,
                     onStopMonitoring = onStopMonitoring,
                     onStartBackground = onStartBackground,
-                    onStopBackground = onStopBackground,
-                    onToggleCamera = onToggleCamera
+                    onStopBackground = onStopBackground
                 )
             }
 
@@ -213,6 +213,7 @@ fun MainScreen(
             CoinRewardDialog(
                 adReady = adReady,
                 adLoading = adLoading,
+                adError = adError,
                 onDismiss = { showAdConfirm = false },
                 onConfirm = {
                     showAdConfirm = false
@@ -612,8 +613,7 @@ private fun ControlDeck(
     onStartMonitoring: () -> Unit,
     onStopMonitoring: () -> Unit,
     onStartBackground: () -> Unit,
-    onStopBackground: () -> Unit,
-    onToggleCamera: () -> Unit
+    onStopBackground: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
@@ -653,64 +653,33 @@ private fun ControlDeck(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        OutlinedButton(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            onClick = { if (isBackgroundMonitoring) onStopBackground() else onStartBackground() },
+            border = BorderStroke(
+                1.dp,
+                if (isBackgroundMonitoring) AppColors.IndigoSecondary else AppColors.SurfaceBorder
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (isBackgroundMonitoring) AppColors.IndigoContainer else AppColors.SurfaceCard,
+                contentColor = if (isBackgroundMonitoring) AppColors.OnIndigoContainer else AppColors.TextPrimary
+            )
         ) {
-            OutlinedButton(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                onClick = onToggleCamera,
-                border = BorderStroke(1.dp, AppColors.SurfaceBorder),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = AppColors.SurfaceCard,
-                    contentColor = AppColors.TextPrimary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FlipCameraAndroid,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.CyanPrimary
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Ganti Kamera",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
-                )
-            }
-
-            OutlinedButton(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                onClick = { if (isBackgroundMonitoring) onStopBackground() else onStartBackground() },
-                border = BorderStroke(
-                    1.dp,
-                    if (isBackgroundMonitoring) AppColors.IndigoSecondary else AppColors.SurfaceBorder
-                ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (isBackgroundMonitoring) AppColors.IndigoContainer else AppColors.SurfaceCard,
-                    contentColor = if (isBackgroundMonitoring) AppColors.OnIndigoContainer else AppColors.TextPrimary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Layers,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.IndigoSecondary
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isBackgroundMonitoring) "Hentikan BG" else "Mode BG",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Layers,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = AppColors.IndigoSecondary
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isBackgroundMonitoring) "Hentikan Latar Belakang (BG)" else "Monitor Latar Belakang (BG)",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
         }
     }
 }
@@ -914,6 +883,7 @@ private fun ActivityLogCard(logs: List<String>) {
 private fun CoinRewardDialog(
     adReady: Boolean,
     adLoading: Boolean,
+    adError: String?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
@@ -934,6 +904,7 @@ private fun CoinRewardDialog(
                 text = when {
                     adReady -> "Tonton iklan singkat untuk mendapatkan +5 koin monitoring?"
                     adLoading -> "Iklan sedang dimuat. Mohon tunggu sebentar."
+                    !adError.isNullOrBlank() -> "$adError\n\nCoba muat ulang iklan?"
                     else -> "Iklan belum tersedia saat ini. Muat ulang iklan?"
                 },
                 style = MaterialTheme.typography.bodyMedium

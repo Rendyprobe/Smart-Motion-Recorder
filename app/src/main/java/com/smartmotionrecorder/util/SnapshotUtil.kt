@@ -1,21 +1,49 @@
 package com.smartmotionrecorder.util
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
 import androidx.camera.core.ImageProxy
 import java.io.ByteArrayOutputStream
 
 object SnapshotUtil {
-    fun imageToJpeg(image: ImageProxy, quality: Int = 60): ByteArray? {
+    fun imageToJpeg(image: ImageProxy, quality: Int = 65): ByteArray? {
         return try {
             val nv21 = yuv420ToNv21(image)
             val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
-            val out = ByteArrayOutputStream()
-            yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), quality, out)
-            out.toByteArray()
+            val rawOut = ByteArrayOutputStream()
+            yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), quality, rawOut)
+            val rawBytes = rawOut.toByteArray()
+            val rotation = image.imageInfo.rotationDegrees
+            if (rotation == 0) {
+                rawBytes
+            } else {
+                rotateJpeg(rawBytes, rotation, quality)
+            }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun rotateJpeg(jpegBytes: ByteArray, rotationDegrees: Int, quality: Int): ByteArray {
+        val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return jpegBytes
+        return try {
+            val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            try {
+                val out = ByteArrayOutputStream()
+                rotated.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                out.toByteArray()
+            } finally {
+                if (rotated !== bitmap) {
+                    rotated.recycle()
+                }
+            }
+        } finally {
+            bitmap.recycle()
         }
     }
 

@@ -1,0 +1,126 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Configure release signing if secrets are present
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+            printf 'storeFile=release-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare signed installable APK
+        id: apk
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          mkdir -p release_out
+          OUT_APK="release_out/SmartMotionRecorder-${TAG}.apk"
+
+          if [ "${{ steps.signing.outputs.has_release_keystore }}" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk "$OUT_APK"
+          else
+            BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+            if [ -z "$BUILD_TOOLS_DIR" ]; then
+              yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
+              BUILD_TOOLS_DIR="${ANDROID_HOME}/build-tools/34.0.0"
+            fi
+
+            keytool -genkeypair -v \
+              -keystore release_out/community.keystore \
+              -alias smartmotion \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=Smart Motion Recorder,O=Community,C=ID"
+
+            "${BUILD_TOOLS_DIR}/zipalign" -f -p 4 \
+              app/build/outputs/apk/release/app-release-unsigned.apk \
+              release_out/aligned.apk
+
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks release_out/community.keystore \
+              --ks-key-alias smartmotion \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --out "$OUT_APK" \
+              release_out/aligned.apk
+
+            "${BUILD_TOOLS_DIR}/apksigner" verify "$OUT_APK"
+          fi
+
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_APK"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.apk.outputs.tag }}"
+          APK_PATH="${{ steps.apk.outputs.apk_path }}"
+          NOTES="Smart Motion Recorder ${TAG}
+
+          ### Cara Install
+          1. Unduh file \`$(basename "$APK_PATH")\` di bagian **Assets** di bawah.
+          2. Buka file APK di HP Android Anda (izinkan *Install from unknown sources* jika diminta).
+
+          ### Sorotan Pembaruan
+          - Desain UI baru **Obsidian Sentinel** (MainScreen & SettingsScreen)."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "Smart Motion Recorder ${TAG}" \
+              --notes "$NOTES"
+          fi

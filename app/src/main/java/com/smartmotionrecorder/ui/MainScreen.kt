@@ -7,6 +7,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -34,7 +37,9 @@ import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -45,13 +50,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Divider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +70,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +84,17 @@ import com.smartmotionrecorder.ui.components.SectionCard
 import com.smartmotionrecorder.ui.components.StatusPill
 import com.smartmotionrecorder.ui.theme.AppColors
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class RecordedVideoItem(
+    val id: String,
+    val name: String,
+    val pathOrUri: String,
+    val sizeBytes: Long,
+    val modifiedMs: Long
+)
 
 @Composable
 fun MainScreen(
@@ -81,9 +102,11 @@ fun MainScreen(
     isMonitoring: Boolean,
     isRecording: Boolean,
     isBackgroundMonitoring: Boolean,
+    bgPreviewBitmap: ImageBitmap? = null,
     coins: Int,
     adReady: Boolean,
     adLoading: Boolean,
+    adError: String? = null,
     torchEnabled: Boolean,
     torchAvailable: Boolean,
     torchUiEnabled: Boolean,
@@ -94,6 +117,7 @@ fun MainScreen(
     motionThreshold: Float = 0.03f,
     useBackCamera: Boolean = true,
     lastFile: String?,
+    recordings: List<RecordedVideoItem> = emptyList(),
     errorMessage: String?,
     logs: List<String>,
     missingPermissions: List<String>,
@@ -108,6 +132,9 @@ fun MainScreen(
     onScheduleStartChange: (Int) -> Unit,
     onScheduleEndChange: (Int) -> Unit,
     onShareLastVideo: (String) -> Unit,
+    onPlayVideo: (String) -> Unit = {},
+    onRefreshRecordings: () -> Unit = {},
+    onClearLogs: () -> Unit = {},
     onPreviewReady: (androidx.camera.core.Preview.SurfaceProvider) -> Unit,
     onWatchAd: () -> Unit,
     onRefreshAd: () -> Unit
@@ -115,6 +142,8 @@ fun MainScreen(
     val context = LocalContext.current
     val is24Hour = DateFormat.is24HourFormat(context)
     var showAdConfirm by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var selectedHubTab by remember { mutableStateOf(0) } // 0 = Log, 1 = Rekaman
 
     val (statusLabel, statusAccent, statusContainer, shouldPulse) = when {
         isRecording -> Quadruple("RECORDING", AppColors.StatusRecording, AppColors.StatusRecordingContainer, true)
@@ -161,6 +190,8 @@ fun MainScreen(
                     statusContainer = statusContainer,
                     shouldPulse = shouldPulse,
                     useBackCamera = useBackCamera,
+                    isBackgroundMonitoring = isBackgroundMonitoring,
+                    bgPreviewBitmap = bgPreviewBitmap,
                     torchUiEnabled = torchUiEnabled,
                     torchEnabled = torchEnabled,
                     torchAvailable = torchAvailable,
@@ -180,8 +211,7 @@ fun MainScreen(
                     onStartMonitoring = onStartMonitoring,
                     onStopMonitoring = onStopMonitoring,
                     onStartBackground = onStartBackground,
-                    onStopBackground = onStopBackground,
-                    onToggleCamera = onToggleCamera
+                    onStopBackground = onStopBackground
                 )
             }
 
@@ -198,29 +228,50 @@ fun MainScreen(
             }
 
             item {
-                LatestRecordingCard(
+                CompactActivityHubCard(
+                    selectedTab = selectedHubTab,
+                    onTabSelected = { tab ->
+                        selectedHubTab = tab
+                        if (tab == 1) onRefreshRecordings()
+                    },
                     lastFile = lastFile,
-                    onShareClick = onShareLastVideo
+                    recordings = recordings,
+                    logs = logs,
+                    onPlayVideo = onPlayVideo,
+                    onShareVideo = onShareLastVideo,
+                    onOpenFullSheet = {
+                        onRefreshRecordings()
+                        showHistorySheet = true
+                    }
                 )
             }
+        }
 
-            item {
-                ActivityLogCard(logs = logs)
-            }
+        if (showHistorySheet) {
+            ActivityHistoryBottomSheet(
+                initialTab = selectedHubTab,
+                logs = logs,
+                recordings = recordings,
+                onDismiss = { showHistorySheet = false },
+                onClearLogs = onClearLogs,
+                onPlayVideo = onPlayVideo,
+                onShareVideo = onShareLastVideo,
+                onRefreshRecordings = onRefreshRecordings
+            )
         }
 
         if (showAdConfirm) {
             CoinRewardDialog(
                 adReady = adReady,
                 adLoading = adLoading,
+                adError = adError,
                 onDismiss = { showAdConfirm = false },
-                onConfirm = {
+                onWatchAd = {
                     showAdConfirm = false
-                    if (adReady && !adLoading) {
-                        onWatchAd()
-                    } else if (!adLoading) {
-                        onRefreshAd()
-                    }
+                    onWatchAd()
+                },
+                onRefreshAd = {
+                    onRefreshAd()
                 }
             )
         }
@@ -384,6 +435,8 @@ private fun CameraViewportCard(
     statusContainer: Color,
     shouldPulse: Boolean,
     useBackCamera: Boolean,
+    isBackgroundMonitoring: Boolean,
+    bgPreviewBitmap: ImageBitmap?,
     torchUiEnabled: Boolean,
     torchEnabled: Boolean,
     torchAvailable: Boolean,
@@ -427,17 +480,39 @@ private fun CameraViewportCard(
         border = BorderStroke(1.5.dp, borderColor)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            AndroidView(
-                factory = {
-                    PreviewView(context).apply {
-                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                        scaleType = PreviewView.ScaleType.FILL_CENTER
-                        onPreviewReady(surfaceProvider)
+            if (isBackgroundMonitoring) {
+                if (bgPreviewBitmap != null) {
+                    Image(
+                        bitmap = bgPreviewBitmap,
+                        contentDescription = "Pratinjau Background Mode",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Kamera aktif di layanan latar belakang...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary
+                        )
                     }
-                },
-                modifier = Modifier.fillMaxSize(),
-                update = { view -> onPreviewReady(view.surfaceProvider) }
-            )
+                }
+            } else {
+                AndroidView(
+                    factory = {
+                        PreviewView(context).apply {
+                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
+                            onPreviewReady(surfaceProvider)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    update = { view -> onPreviewReady(view.surfaceProvider) }
+                )
+            }
 
             // Top HUD scrim
             Box(
@@ -612,8 +687,7 @@ private fun ControlDeck(
     onStartMonitoring: () -> Unit,
     onStopMonitoring: () -> Unit,
     onStartBackground: () -> Unit,
-    onStopBackground: () -> Unit,
-    onToggleCamera: () -> Unit
+    onStopBackground: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
@@ -653,64 +727,33 @@ private fun ControlDeck(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        OutlinedButton(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            onClick = { if (isBackgroundMonitoring) onStopBackground() else onStartBackground() },
+            border = BorderStroke(
+                1.dp,
+                if (isBackgroundMonitoring) AppColors.IndigoSecondary else AppColors.SurfaceBorder
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (isBackgroundMonitoring) AppColors.IndigoContainer else AppColors.SurfaceCard,
+                contentColor = if (isBackgroundMonitoring) AppColors.OnIndigoContainer else AppColors.TextPrimary
+            )
         ) {
-            OutlinedButton(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                onClick = onToggleCamera,
-                border = BorderStroke(1.dp, AppColors.SurfaceBorder),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = AppColors.SurfaceCard,
-                    contentColor = AppColors.TextPrimary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FlipCameraAndroid,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.CyanPrimary
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Ganti Kamera",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
-                )
-            }
-
-            OutlinedButton(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                onClick = { if (isBackgroundMonitoring) onStopBackground() else onStartBackground() },
-                border = BorderStroke(
-                    1.dp,
-                    if (isBackgroundMonitoring) AppColors.IndigoSecondary else AppColors.SurfaceBorder
-                ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (isBackgroundMonitoring) AppColors.IndigoContainer else AppColors.SurfaceCard,
-                    contentColor = if (isBackgroundMonitoring) AppColors.OnIndigoContainer else AppColors.TextPrimary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Layers,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.IndigoSecondary
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isBackgroundMonitoring) "Hentikan BG" else "Mode BG",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.Layers,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = AppColors.IndigoSecondary
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isBackgroundMonitoring) "Hentikan Latar Belakang (BG)" else "Monitor Latar Belakang (BG)",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
         }
     }
 }
@@ -799,123 +842,483 @@ private fun TimeChip(
 }
 
 @Composable
-private fun LatestRecordingCard(
+private fun CompactActivityHubCard(
+    selectedTab: Int,
+    onTabSelected: (Int) -> Unit,
     lastFile: String?,
-    onShareClick: (String) -> Unit
+    recordings: List<RecordedVideoItem>,
+    logs: List<String>,
+    onPlayVideo: (String) -> Unit,
+    onShareVideo: (String) -> Unit,
+    onOpenFullSheet: () -> Unit
 ) {
-    SectionCard(
-        title = "Rekaman Terakhir",
-        icon = Icons.Default.Movie,
-        iconTint = AppColors.CyanPrimary
-    ) {
-        if (lastFile != null) {
-            val fileName = remember(lastFile) { File(lastFile).name }
+    val previewLogs = remember(logs.size, logs.lastOrNull()) { logs.asReversed().take(3) }
+    val latestPath = lastFile ?: recordings.firstOrNull()?.pathOrUri
+    val latestName = remember(latestPath, recordings.firstOrNull()?.name) {
+        when {
+            lastFile != null -> File(lastFile).name
+            recordings.isNotEmpty() -> recordings.first().name
+            else -> null
+        }
+    }
+
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = fileName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = AppColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Siap dibagikan atau diputar",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppColors.TextSecondary
-                    )
-                }
-                Button(
-                    onClick = { onShareClick(lastFile) },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.CyanContainer,
-                        contentColor = AppColors.OnCyanContainer
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Bagikan", style = MaterialTheme.typography.labelMedium)
+                HubTabChip(
+                    label = if (logs.isEmpty()) "Log" else "Log (${logs.size})",
+                    icon = Icons.Default.History,
+                    selected = selectedTab == 0,
+                    accentColor = AppColors.StatusMonitoring,
+                    onClick = { onTabSelected(0) }
+                )
+                HubTabChip(
+                    label = if (recordings.isEmpty()) "Rekaman" else "Rekaman (${recordings.size})",
+                    icon = Icons.Default.Movie,
+                    selected = selectedTab == 1,
+                    accentColor = AppColors.CyanPrimary,
+                    onClick = { onTabSelected(1) }
+                )
+            }
+
+            IconButton(
+                onClick = onOpenFullSheet,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.OpenInFull,
+                    contentDescription = "Lihat semua riwayat",
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        Divider(color = AppColors.SurfaceBorderSubtle)
+
+        if (selectedTab == 0) {
+            if (previewLogs.isEmpty()) {
+                Text(
+                    text = "Belum ada aktivitas tercatat.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppColors.TextMuted
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    previewLogs.forEachIndexed { index, entry ->
+                        LogEntryRow(entry = entry, maxLines = 2)
+                        if (index < previewLogs.lastIndex) {
+                            Divider(color = AppColors.SurfaceBorderSubtle)
+                        }
+                    }
+                    if (logs.size > 3) {
+                        TextButton(
+                            onClick = onOpenFullSheet,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text(
+                                text = "Lihat semua (${logs.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AppColors.CyanPrimary
+                            )
+                        }
+                    }
                 }
             }
         } else {
+            if (latestPath != null && latestName != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = latestName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (recordings.size > 1) {
+                                "${recordings.size} video tersimpan · ketuk lihat semua"
+                            } else {
+                                "Siap diputar atau dibagikan"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = { onPlayVideo(latestPath) },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppColors.SurfaceCardElevated)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayCircleOutline,
+                            contentDescription = "Putar",
+                            tint = AppColors.CyanPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { onShareVideo(latestPath) },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppColors.CyanContainer)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Bagikan",
+                            tint = AppColors.OnCyanContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                if (recordings.size > 1) {
+                    TextButton(
+                        onClick = onOpenFullSheet,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(
+                            text = "Lihat semua rekaman (${recordings.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppColors.CyanPrimary
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Belum ada video pada sesi ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextMuted
+                    )
+                    TextButton(
+                        onClick = onOpenFullSheet,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "Cek Folder",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppColors.CyanPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubTabChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accentColor.copy(alpha = 0.16f) else AppColors.SurfaceInput,
+        border = BorderStroke(
+            1.dp,
+            if (selected) accentColor.copy(alpha = 0.5f) else AppColors.SurfaceBorderSubtle
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accentColor else AppColors.TextMuted,
+                modifier = Modifier.size(15.dp)
+            )
             Text(
-                text = "Belum ada video yang terekam pada sesi ini.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppColors.TextMuted
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) AppColors.TextPrimary else AppColors.TextSecondary
             )
         }
     }
 }
 
 @Composable
-private fun ActivityLogCard(logs: List<String>) {
-    val recentLogs = remember(logs.size) { logs.asReversed().take(25) }
-    SectionCard(
-        title = "Log Aktivitas",
-        subtitle = if (logs.isEmpty()) "Menunggu event kamera" else "${logs.size} catatan sesi",
-        icon = Icons.Default.History,
-        iconTint = AppColors.StatusMonitoring
+private fun LogEntryRow(entry: String, maxLines: Int = Int.MAX_VALUE) {
+    val dotColor = when {
+        entry.contains("Error", ignoreCase = true) ||
+            entry.contains("gagal", ignoreCase = true) -> AppColors.StatusRecording
+        entry.contains("Recording started", ignoreCase = true) -> AppColors.StatusRecording
+        entry.contains("Motion", ignoreCase = true) -> AppColors.CyanPrimary
+        entry.contains("Monitoring", ignoreCase = true) -> AppColors.StatusMonitoring
+        else -> AppColors.TextMuted
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (recentLogs.isEmpty()) {
-            Text(
-                text = "Belum ada aktivitas tercatat.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AppColors.TextMuted
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                recentLogs.forEachIndexed { index, entry ->
-                    val dotColor = when {
-                        entry.contains("Error", ignoreCase = true) ||
-                            entry.contains("gagal", ignoreCase = true) -> AppColors.StatusRecording
-                        entry.contains("Recording started", ignoreCase = true) -> AppColors.StatusRecording
-                        entry.contains("Motion", ignoreCase = true) -> AppColors.CyanPrimary
-                        entry.contains("Monitoring", ignoreCase = true) -> AppColors.StatusMonitoring
-                        else -> AppColors.TextMuted
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = entry,
+            style = MaterialTheme.typography.bodySmall,
+            color = AppColors.TextPrimary,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActivityHistoryBottomSheet(
+    initialTab: Int,
+    logs: List<String>,
+    recordings: List<RecordedVideoItem>,
+    onDismiss: () -> Unit,
+    onClearLogs: () -> Unit,
+    onPlayVideo: (String) -> Unit,
+    onShareVideo: (String) -> Unit,
+    onRefreshRecordings: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var sheetTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var logFilter by remember { mutableStateOf(0) } // 0 = Semua, 1 = Error, 2 = Gerakan/Rekam
+
+    val filteredLogs = remember(logs.size, logs.lastOrNull(), logFilter) {
+        val reversed = logs.asReversed()
+        when (logFilter) {
+            1 -> reversed.filter {
+                it.contains("Error", ignoreCase = true) || it.contains("gagal", ignoreCase = true)
+            }
+            2 -> reversed.filter {
+                it.contains("Motion", ignoreCase = true) || it.contains("Recording", ignoreCase = true)
+            }
+            else -> reversed
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = AppColors.SurfaceCardElevated,
+        contentColor = AppColors.TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HubTabChip(
+                        label = "Log (${logs.size})",
+                        icon = Icons.Default.History,
+                        selected = sheetTab == 0,
+                        accentColor = AppColors.StatusMonitoring,
+                        onClick = { sheetTab = 0 }
+                    )
+                    HubTabChip(
+                        label = "Rekaman (${recordings.size})",
+                        icon = Icons.Default.Movie,
+                        selected = sheetTab == 1,
+                        accentColor = AppColors.CyanPrimary,
+                        onClick = {
+                            sheetTab = 1
+                            onRefreshRecordings()
+                        }
+                    )
+                }
+                if (sheetTab == 0 && logs.isNotEmpty()) {
+                    TextButton(onClick = onClearLogs) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = AppColors.StatusRecording,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Bersihkan", color = AppColors.StatusRecording, style = MaterialTheme.typography.labelMedium)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
+                }
+            }
+
+            if (sheetTab == 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Semua", "Error", "Gerakan & Rekam").forEachIndexed { idx, title ->
+                        val active = logFilter == idx
+                        Surface(
                             modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                        Text(
-                            text = entry,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AppColors.TextPrimary
-                        )
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { logFilter = idx },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) AppColors.CyanContainer else AppColors.SurfaceInput,
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) AppColors.CyanPrimary else AppColors.SurfaceBorderSubtle
+                            )
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) AppColors.OnCyanContainer else AppColors.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
-                    if (index < recentLogs.lastIndex) {
-                        Divider(color = AppColors.SurfaceBorderSubtle)
+                }
+
+                if (filteredLogs.isEmpty()) {
+                    Text(
+                        text = "Tidak ada log untuk filter ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextMuted,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(filteredLogs) { index, entry ->
+                            LogEntryRow(entry = entry)
+                            if (index < filteredLogs.lastIndex) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Divider(color = AppColors.SurfaceBorderSubtle)
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (recordings.isEmpty()) {
+                    Text(
+                        text = "Belum ada video tersimpan di folder rekaman.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppColors.TextMuted,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(recordings) { _, item ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = AppColors.SurfaceInput,
+                                border = BorderStroke(1.dp, AppColors.SurfaceBorderSubtle)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = AppColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${formatFileSize(item.sizeBytes)} · ${formatTimestamp(item.modifiedMs)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AppColors.TextSecondary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onPlayVideo(item.pathOrUri) },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayCircleOutline,
+                                            contentDescription = "Putar",
+                                            tint = AppColors.CyanPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareVideo(item.pathOrUri) },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Bagikan",
+                                            tint = AppColors.TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    if (bytes < 1024L * 1024L) return "${bytes / 1024L} KB"
+    return "%.1f MB".format(bytes / (1024f * 1024f))
+}
+
+private fun formatTimestamp(ms: Long): String {
+    if (ms <= 0L) return "-"
+    return SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(ms))
 }
 
 @Composable
 private fun CoinRewardDialog(
     adReady: Boolean,
     adLoading: Boolean,
+    adError: String?,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit
+    onWatchAd: () -> Unit,
+    onRefreshAd: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -930,37 +1333,47 @@ private fun CoinRewardDialog(
             )
         },
         text = {
-            Text(
-                text = when {
-                    adReady -> "Tonton iklan singkat untuk mendapatkan +5 koin monitoring?"
-                    adLoading -> "Iklan sedang dimuat. Mohon tunggu sebentar."
-                    else -> "Iklan belum tersedia saat ini. Muat ulang iklan?"
-                },
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = when {
+                        adReady -> "Iklan demo AdMob siap. Tonton iklan singkat untuk mendapatkan +5 koin monitoring?"
+                        adLoading -> "Sedang memuat iklan demo AdMob. Mohon tunggu sebentar..."
+                        !adError.isNullOrBlank() -> adError
+                        else -> "Iklan belum dimuat. Tekan Muat Ulang untuk meminta iklan demo AdMob."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (adLoading && !adReady) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = AppColors.CyanPrimary,
+                        trackColor = AppColors.SurfaceInput
+                    )
+                }
+            }
         },
         confirmButton = {
             Button(
-                onClick = onConfirm,
+                onClick = {
+                    if (adReady) onWatchAd() else onRefreshAd()
+                },
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AppColors.CyanPrimary,
-                    contentColor = AppColors.OnCyanPrimary
+                    containerColor = if (adReady) AppColors.StatusMonitoring else AppColors.CyanPrimary,
+                    contentColor = if (adReady) AppColors.OnStatusMonitoring else AppColors.OnCyanPrimary
                 )
             ) {
                 Text(
-                    text = when {
-                        adReady -> "Tonton Iklan"
-                        adLoading -> "Tutup"
-                        else -> "Muat Ulang"
-                    },
+                    text = if (adReady) "Tonton Iklan" else "Muat Ulang",
                     style = MaterialTheme.typography.labelLarge
                 )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal", color = AppColors.TextSecondary)
+                Text("Tutup", color = AppColors.TextSecondary)
             }
         }
     )

@@ -37,12 +37,16 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            manifestPlaceholders = [admobAppId: "ca-app-pub-3940256099942544~3347511713"]
+            buildConfigField "String", "ADMOB_REWARDED_AD_UNIT", "\"ca-app-pub-3940256099942544/5224354917\""
             if (signingConfigs.findByName("release") != null) {
                 signingConfig signingConfigs.release
             }
         }
         debug {
             debuggable true
+            manifestPlaceholders = [admobAppId: "ca-app-pub-3940256099942544~3347511713"]
+            buildConfigField "String", "ADMOB_REWARDED_AD_UNIT", "\"ca-app-pub-3940256099942544/5224354917\""
         }
     }
 
@@ -106,7 +110,7 @@ dependencies {
     implementation 'androidx.work:work-runtime-ktx:2.9.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.google.android.gms:play-services-auth:20.7.0'
-    implementation 'com.startapp:inapp-sdk:5.2.6'
+    implementation 'com.google.android.gms:play-services-ads:23.6.0'
     implementation 'androidx.concurrent:concurrent-futures:1.1.0'
     implementation 'com.google.guava:guava:31.1-android'
 

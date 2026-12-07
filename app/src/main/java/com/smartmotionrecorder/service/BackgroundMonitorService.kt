@@ -12,10 +12,10 @@ import com.smartmotionrecorder.data.MonitoringStatus
 import com.smartmotionrecorder.data.ServiceStateRepository
 import com.smartmotionrecorder.util.MonitoringStateStore
 import com.smartmotionrecorder.util.NotificationUtil
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class BackgroundMonitorService : LifecycleService() {
     private var controller: MotionCameraController? = null
@@ -24,6 +24,9 @@ class BackgroundMonitorService : LifecycleService() {
     private var settings: MonitoringSettings = MonitoringSettings()
     private var heartbeatJob: Job? = null
     private var stoppedByUser: Boolean = false
+    private var torchEnabled: Boolean = false
+    private var lastNotificationMs: Long = 0L
+    private var lastNotificationStatus: MonitoringStatus = MonitoringStatus.IDLE
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
@@ -43,7 +46,28 @@ class BackgroundMonitorService : LifecycleService() {
                 useBackCamera = intent.getBooleanExtra(EXTRA_USE_BACK, useBackCamera)
                 recordAudio = intent.getBooleanExtra(EXTRA_RECORD_AUDIO, recordAudio)
                 settings = ServiceConfig.settings
+                torchEnabled = false
                 startForegroundFlow()
+            }
+            ACTION_TOGGLE_TORCH -> {
+                val next = !torchEnabled
+                if (controller?.setTorchEnabled(next) == true) {
+                    torchEnabled = next
+                    ServiceStateRepository.setTorchEnabled(next)
+                    ServiceStateRepository.addLog(if (next) "Senter diaktifkan (bg)" else "Senter dimatikan (bg)")
+                }
+            }
+            ACTION_UPDATE_SETTINGS -> {
+                settings = ServiceConfig.settings
+                lifecycleScope.launch {
+                    controller?.start(
+                        previewProvider = null,
+                        useBackCamera = useBackCamera,
+                        recordAudio = recordAudio,
+                        settings = settings,
+                        monitoringEnabled = true
+                    )
+                }
             }
             ACTION_STOP -> {
                 stoppedByUser = true
@@ -67,11 +91,14 @@ class BackgroundMonitorService : LifecycleService() {
                 context = this,
                 status = MonitoringStatus.MONITORING,
                 ratio = 0f,
-                lastFile = null,
+                lastFile = ServiceStateRepository.serviceState.value.lastSavedFile,
                 stopIntent = stopIntent
             )
         )
+        lastNotificationStatus = MonitoringStatus.MONITORING
+        lastNotificationMs = System.currentTimeMillis()
         MonitoringStateStore.markMonitoringStarted(this, "bg")
+        ServiceStateRepository.setBackgroundServiceRunning(true)
         startHeartbeat()
         if (controller == null) {
             controller = MotionCameraController(
@@ -80,7 +107,15 @@ class BackgroundMonitorService : LifecycleService() {
                 callback = object : MotionCameraController.Callback {
                     override fun onMotion(ratio: Float, avg: Float) {
                         ServiceStateRepository.updateMotion(ratio, avg)
-                        updateNotification(MonitoringStatus.MONITORING, avg, ServiceStateRepository.serviceState.value.lastSavedFile)
+                        val now = System.currentTimeMillis()
+                        if (now - lastNotificationMs >= NOTIFICATION_THROTTLE_MS) {
+                            lastNotificationMs = now
+                            updateNotification(
+                                ServiceStateRepository.serviceState.value.status,
+                                avg,
+                                ServiceStateRepository.serviceState.value.lastSavedFile
+                            )
+                        }
                     }
 
                     override fun onMotionTrigger() {
@@ -91,19 +126,35 @@ class BackgroundMonitorService : LifecycleService() {
                         ServiceStateRepository.setStatus(MonitoringStatus.RECORDING)
                         ServiceStateRepository.setLastSavedFile(path)
                         ServiceConfig.lastSavedFile = path
-                        updateNotification(MonitoringStatus.RECORDING, ServiceStateRepository.serviceState.value.motionRatioAvg, path)
-                        ServiceStateRepository.addLog("Recording started (bg): $path")
+                        lastNotificationStatus = MonitoringStatus.RECORDING
+                        lastNotificationMs = System.currentTimeMillis()
+                        updateNotification(
+                            MonitoringStatus.RECORDING,
+                            ServiceStateRepository.serviceState.value.motionRatioAvg,
+                            path
+                        )
+                        ServiceStateRepository.addLog("Recording started (bg): ${path.substringAfterLast('/')}")
                     }
 
                     override fun onRecordingStopped(path: String?) {
                         ServiceStateRepository.setStatus(MonitoringStatus.MONITORING)
-                        updateNotification(MonitoringStatus.MONITORING, ServiceStateRepository.serviceState.value.motionRatioAvg, path)
+                        lastNotificationStatus = MonitoringStatus.MONITORING
+                        lastNotificationMs = System.currentTimeMillis()
+                        updateNotification(
+                            MonitoringStatus.MONITORING,
+                            ServiceStateRepository.serviceState.value.motionRatioAvg,
+                            path ?: ServiceStateRepository.serviceState.value.lastSavedFile
+                        )
                         ServiceStateRepository.addLog("Recording stopped (bg)")
                     }
 
                     override fun onError(message: String) {
                         ServiceStateRepository.setMessage("Error: $message")
-                        updateNotification(MonitoringStatus.MONITORING, ServiceStateRepository.serviceState.value.motionRatioAvg, ServiceStateRepository.serviceState.value.lastSavedFile)
+                        updateNotification(
+                            ServiceStateRepository.serviceState.value.status,
+                            ServiceStateRepository.serviceState.value.motionRatioAvg,
+                            ServiceStateRepository.serviceState.value.lastSavedFile
+                        )
                     }
                 }
             )
@@ -117,6 +168,11 @@ class BackgroundMonitorService : LifecycleService() {
                 settings = settings,
                 monitoringEnabled = true
             )
+            val hasFlash = controller?.hasFlashUnit() == true
+            if (!hasFlash) {
+                torchEnabled = false
+            }
+            ServiceStateRepository.setTorchState(torchEnabled && hasFlash, hasFlash)
         }
     }
 
@@ -149,11 +205,19 @@ class BackgroundMonitorService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (torchEnabled) {
+            controller?.setTorchEnabled(false)
+            torchEnabled = false
+        }
         controller?.stop()
         heartbeatJob?.cancel()
+        ServiceStateRepository.setBackgroundServiceRunning(false)
+        ServiceStateRepository.setTorchState(enabled = false, available = false)
+        ServiceStateRepository.updateMotion(0f, 0f)
         if (MonitoringStateStore.isExpected(this)) {
             if (stoppedByUser) {
                 MonitoringStateStore.markMonitoringStopped(this, "manual", expectedStop = true)
+                ServiceStateRepository.addLog("Stop monitoring (bg)")
             } else {
                 MonitoringStateStore.markMonitoringStopped(this, "service_killed", expectedStop = false)
                 if (settings.antiTamperEnabled) {
@@ -166,8 +230,11 @@ class BackgroundMonitorService : LifecycleService() {
     }
 
     companion object {
+        private const val NOTIFICATION_THROTTLE_MS = 1500L
         const val ACTION_START = "com.smartmotionrecorder.action.START_BG"
         const val ACTION_SWITCH_CAMERA = "com.smartmotionrecorder.action.SWITCH_CAMERA"
+        const val ACTION_TOGGLE_TORCH = "com.smartmotionrecorder.action.TOGGLE_TORCH"
+        const val ACTION_UPDATE_SETTINGS = "com.smartmotionrecorder.action.UPDATE_SETTINGS_BG"
         const val ACTION_STOP = "com.smartmotionrecorder.action.STOP_BG"
         const val EXTRA_USE_BACK = "extra_use_back"
         const val EXTRA_RECORD_AUDIO = "extra_record_audio"

@@ -22,8 +22,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MotionRecorder">
         <meta-data
-            android:name="com.startapp.sdk.APPLICATION_ID"
-            android:value="211933644" />
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
 
         <activity
             android:name="com.smartmotionrecorder.ui.MainActivity"

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Tune
@@ -89,7 +90,9 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showSyncInfo by remember { mutableStateOf(false) }
-    val localIp = remember { getLocalIpAddress() }
+    var localIp by remember { mutableStateOf(getLocalIpAddress()) }
+    var portInput by remember(settings.remoteControlPort) { mutableStateOf(settings.remoteControlPort.toString()) }
+    var pinInput by remember(settings.remoteControlPin) { mutableStateOf(settings.remoteControlPin) }
 
     val saveDir = remember(settings.storageFolderName, settings.storageMode) {
         val folder = settings.storageFolderName.ifBlank { "MotionRecorder" }
@@ -362,19 +365,22 @@ fun SettingsScreen(
                     )
 
                     if (settings.remoteControlEnabled) {
+                        val parsedPort = portInput.toIntOrNull()
+                        val portValid = parsedPort != null && parsedPort in 1024..65535
+                        val hasRemoteChanges = portInput != settings.remoteControlPort.toString() ||
+                            pinInput.trim() != settings.remoteControlPin
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedTextField(
-                                value = settings.remoteControlPort.toString(),
+                                value = portInput,
                                 onValueChange = { input ->
-                                    val digits = input.filter { it.isDigit() }
-                                    val portValue = digits.toIntOrNull() ?: settings.remoteControlPort
-                                    val safePort = portValue.coerceIn(1024, 65535)
-                                    onSettingsChange(settings.copy(remoteControlPort = safePort))
+                                    portInput = input.filter { it.isDigit() }.take(5)
                                 },
-                                label = { Text("Port") },
+                                label = { Text("Port (1024–65535)") },
+                                isError = !portValid,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
@@ -382,8 +388,8 @@ fun SettingsScreen(
                                 colors = textFieldColors
                             )
                             OutlinedTextField(
-                                value = settings.remoteControlPin,
-                                onValueChange = { onSettingsChange(settings.copy(remoteControlPin = it.trim())) },
+                                value = pinInput,
+                                onValueChange = { pinInput = it.take(16) },
                                 label = { Text("PIN (opsional)") },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
@@ -392,8 +398,45 @@ fun SettingsScreen(
                             )
                         }
 
+                        if (!portValid) {
+                            Text(
+                                text = "Port harus berupa angka antara 1024 dan 65535.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppColors.StatusRecording
+                            )
+                        }
+
+                        if (hasRemoteChanges && portValid && parsedPort != null) {
+                            Button(
+                                onClick = {
+                                    onSettingsChange(
+                                        settings.copy(
+                                            remoteControlPort = parsedPort,
+                                            remoteControlPin = pinInput.trim()
+                                        )
+                                    )
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Konfigurasi remote diterapkan")
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AppColors.IndigoSecondary,
+                                    contentColor = AppColors.OnIndigoSecondary
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Terapkan Port & PIN", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
                         val remoteUrl = if (localIp != null) {
-                            "http://$localIp:${settings.remoteControlPort}"
+                            val base = "http://$localIp:${settings.remoteControlPort}"
+                            if (settings.remoteControlPin.isNotBlank()) {
+                                "$base/?pin=${settings.remoteControlPin}"
+                            } else {
+                                base
+                            }
                         } else {
                             "http://IP-HP:${settings.remoteControlPort}"
                         }
@@ -407,7 +450,7 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -416,9 +459,24 @@ fun SettingsScreen(
                                         color = AppColors.OnIndigoContainer
                                     )
                                     Text(
-                                        text = "Jika PIN diisi, tambahkan ?pin=PIN di URL atau header X-PIN.",
+                                        text = if (settings.remoteControlPin.isNotBlank()) {
+                                            "PIN aktif: buka URL di browser atau masukkan PIN di layar kunci web."
+                                        } else {
+                                            "Buka URL di atas lewat browser perangkat lain di Wi-Fi yang sama."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = AppColors.TextSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { localIp = getLocalIpAddress() },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = "Perbarui IP",
+                                        tint = AppColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 if (localIp != null) {
@@ -589,16 +647,25 @@ private fun Float.format(decimals: Int): String = "%.${decimals}f".format(this)
 
 private fun getLocalIpAddress(): String? {
     return try {
+        val candidates = mutableListOf<Pair<Int, String>>()
         val interfaces = NetworkInterface.getNetworkInterfaces()
         for (intf in interfaces) {
+            if (!intf.isUp || intf.isLoopback) continue
+            val name = intf.name.lowercase()
             val addresses = intf.inetAddresses
             for (addr in addresses) {
                 if (!addr.isLoopbackAddress && addr is Inet4Address) {
-                    return addr.hostAddress
+                    val host = addr.hostAddress ?: continue
+                    val score = when {
+                        name.startsWith("wlan") || name.startsWith("ap") -> 3
+                        addr.isSiteLocalAddress -> 2
+                        else -> 1
+                    }
+                    candidates.add(score to host)
                 }
             }
         }
-        null
+        candidates.maxByOrNull { it.first }?.second
     } catch (_: Exception) {
         null
     }

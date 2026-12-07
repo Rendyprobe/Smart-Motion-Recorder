@@ -3,11 +3,17 @@ package com.smartmotionrecorder.camera
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import androidx.camera.core.CameraSelector
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
@@ -21,21 +27,12 @@ import com.smartmotionrecorder.motion.MotionResult
 import com.smartmotionrecorder.recording.RecordingManager
 import com.smartmotionrecorder.util.SnapshotRepository
 import com.smartmotionrecorder.util.SnapshotUtil
-import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CaptureRequest
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.CaptureRequestOptions
-import androidx.camera.core.SurfaceRequest
-import android.graphics.SurfaceTexture
-import android.view.Surface
 
 class MotionCameraController(
     private val context: Context,
@@ -69,12 +66,10 @@ class MotionCameraController(
     private var bound = false
     private var currentSettings: MonitoringSettings = MonitoringSettings()
     private var monitoringEnabled: Boolean = false
+    private var forceSnapshots: Boolean = false
     private var camera: Camera? = null
     private var lastAeLock: Boolean? = null
     private var lastSnapshotMs: Long = 0L
-    private val mainExecutor by lazy { ContextCompat.getMainExecutor(context) }
-    private var dummySurfaceTexture: SurfaceTexture? = null
-    private var dummySurface: Surface? = null
 
     suspend fun start(
         previewProvider: Preview.SurfaceProvider?,
@@ -85,6 +80,7 @@ class MotionCameraController(
     ) {
         this.recordAudio = recordAudio
         this.currentSettings = settings
+        this.forceSnapshots = previewProvider == null
         if (this.monitoringEnabled != monitoringEnabled) {
             setMonitoringEnabled(monitoringEnabled)
         }
@@ -98,14 +94,23 @@ class MotionCameraController(
         try {
             val provider = getCameraProvider()
             withContext(Dispatchers.Main) {
+                if (isRecording) {
+                    stopRecording("Rebind")
+                }
                 cameraProvider = provider
-                provider.unbindAll()
+                unbindOwnUseCases(provider)
 
-                val selector = if (useBackCamera) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+                val selector = if (useBackCamera) {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                }
 
-                val surfaceProvider = previewProvider ?: buildDummySurfaceProvider()
-                preview = Preview.Builder().build().apply {
-                    setSurfaceProvider(surfaceProvider)
+                // In background mode (previewProvider == null), omit Preview so Camera2 never stalls on an unconsumed SurfaceTexture.
+                preview = previewProvider?.let { surfaceProvider ->
+                    Preview.Builder().build().apply {
+                        setSurfaceProvider(surfaceProvider)
+                    }
                 }
 
                 imageAnalysis = ImageAnalysis.Builder()
@@ -122,11 +127,11 @@ class MotionCameraController(
                     .build()
                 videoCapture = VideoCapture.withOutput(recorder)
 
-                val useCases = mutableListOf<androidx.camera.core.UseCase>()
+                val useCases = mutableListOf<UseCase>()
                 preview?.let { useCases.add(it) }
                 imageAnalysis?.let { useCases.add(it) }
                 videoCapture?.let { useCases.add(it) }
-                camera = this@MotionCameraController.cameraProvider?.bindToLifecycle(
+                camera = provider.bindToLifecycle(
                     lifecycleOwner,
                     selector,
                     *useCases.toTypedArray()
@@ -141,16 +146,33 @@ class MotionCameraController(
     }
 
     fun stop() {
-        cameraProvider?.unbindAll()
+        if (isRecording) {
+            recordingManager.stopBlocking()
+        }
         imageAnalysis?.clearAnalyzer()
-        recordingManager.stopBlocking()
+        cameraProvider?.let { unbindOwnUseCases(it) }
+        preview = null
+        imageAnalysis = null
+        videoCapture = null
         isRecording = false
         recordingPath = null
         bound = false
+        lastSurfaceProvider = null
         monitoringEnabled = false
+        forceSnapshots = false
         camera = null
         lastAeLock = null
-        releaseDummySurface()
+        lastSnapshotMs = 0L
+    }
+
+    private fun unbindOwnUseCases(provider: ProcessCameraProvider) {
+        val toUnbind = listOfNotNull(preview, imageAnalysis, videoCapture)
+        if (toUnbind.isNotEmpty()) {
+            try {
+                provider.unbind(*toUnbind.toTypedArray())
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun analyze(image: ImageProxy) {
@@ -185,7 +207,7 @@ class MotionCameraController(
             recordAudio = enableAudio,
             storageMode = currentSettings.storageMode,
             folderName = currentSettings.storageFolderName
-        ) { filePath, success, error ->
+        ) { _, success, error ->
             if (!success) {
                 isRecording = false
                 callback.onError(error ?: "Recording failed${if (recordAudio && !enableAudio) " (audio denied -> recording muted)" else ""}")
@@ -198,9 +220,13 @@ class MotionCameraController(
                         folderName = currentSettings.storageFolderName
                     ) { pathRetry, successRetry, errorRetry ->
                         if (!successRetry) {
+                            isRecording = false
+                            recordingPath = null
                             callback.onError(errorRetry ?: "Recording retry failed (mute)")
-                        } else {
-                            callback.onRecordingStarted(pathRetry)
+                        } else if (isRecording) {
+                            isRecording = false
+                            recordingPath = null
+                            callback.onRecordingStopped(pathRetry)
                         }
                     }
                     if (retryPath != null) {
@@ -261,10 +287,10 @@ class MotionCameraController(
     }
 
     private fun maybeCaptureSnapshot(image: ImageProxy) {
-        if (!currentSettings.remoteControlEnabled) return
+        if (!currentSettings.remoteControlEnabled && !forceSnapshots) return
         val now = System.currentTimeMillis()
-        if (now - lastSnapshotMs < 1000L) return
-        val jpeg = SnapshotUtil.imageToJpeg(image, quality = 60) ?: return
+        if (now - lastSnapshotMs < SNAPSHOT_INTERVAL_MS) return
+        val jpeg = SnapshotUtil.imageToJpeg(image, quality = 65) ?: return
         SnapshotRepository.update(jpeg)
         lastSnapshotMs = now
     }
@@ -286,28 +312,7 @@ class MotionCameraController(
         lastAeLock = shouldLock
     }
 
-    private fun buildDummySurfaceProvider(): Preview.SurfaceProvider {
-        return Preview.SurfaceProvider { request: SurfaceRequest ->
-            val resolution = request.resolution
-            val texture = dummySurfaceTexture ?: SurfaceTexture(0).also { dummySurfaceTexture = it }
-            texture.setDefaultBufferSize(resolution.width, resolution.height)
-            val surface = dummySurface ?: Surface(texture).also { dummySurface = it }
-            request.provideSurface(surface, mainExecutor) { _ ->
-                // Keep surface until stop() to maintain camera stream
-            }
-        }
-    }
-
-    private fun releaseDummySurface() {
-        try {
-            dummySurface?.release()
-        } catch (_: Exception) {
-        }
-        try {
-            dummySurfaceTexture?.release()
-        } catch (_: Exception) {
-        }
-        dummySurface = null
-        dummySurfaceTexture = null
+    companion object {
+        private const val SNAPSHOT_INTERVAL_MS = 400L
     }
 }

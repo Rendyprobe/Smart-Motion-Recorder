@@ -2,6 +2,12 @@ Motion-triggered video recorder built with Kotlin, Jetpack Compose, and CameraX.
 
 ⚠️ Peringatan: proyek ini milik saya. Jangan gunakan, unggah ulang, atau distribusikan ulang repo ini tanpa izin tertulis dari pemilik.
 
+## Screenshots
+
+| Halaman Monitoring | Sensitivitas Deteksi | Penyimpanan & Jadwal | Keamanan & Remote |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/01-monitoring.jpg" alt="Halaman Monitoring" width="200" /> | <img src="docs/screenshots/02-pengaturan-deteksi.jpg" alt="Pengaturan Sensitivitas Deteksi" width="200" /> | <img src="docs/screenshots/03-pengaturan-penyimpanan.jpg" alt="Pengaturan Penyimpanan & Jadwal" width="200" /> | <img src="docs/screenshots/04-pengaturan-keamanan.jpg" alt="Pengaturan Keamanan & Remote" width="200" /> |
+
 ## Requirements
 - Android 7.0+ (API 24) minimum; targetSdk 34.
 - Kamera wajib, mikrofon diminta untuk rekam suara (opsi audio selalu aktif). Post-notifications diminta hanya di Android 13+.
